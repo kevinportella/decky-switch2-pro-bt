@@ -1,0 +1,205 @@
+(function (deckyFrontendLib, React) {
+  'use strict';
+  var h = React.createElement;
+  var D = deckyFrontendLib;
+
+  var TONES = {
+    ok:   { bg: 'rgba(52,199,120,0.18)',  bd: 'rgba(52,199,120,0.6)',  fg: '#6fe3a2' },
+    err:  { bg: 'rgba(255,99,99,0.16)',   bd: 'rgba(255,99,99,0.6)',   fg: '#ff9a9a' },
+    info: { bg: 'rgba(76,154,255,0.16)',  bd: 'rgba(76,154,255,0.6)',  fg: '#9cc6ff' },
+    warn: { bg: 'rgba(245,180,60,0.16)',  bd: 'rgba(245,180,60,0.6)',  fg: '#f7cd7a' },
+    off:  { bg: 'rgba(255,255,255,0.07)', bd: 'rgba(255,255,255,0.22)', fg: '#d3dae4' }
+  };
+
+  function svg(children) {
+    return h('svg', {
+      width: 28, height: 28, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flexShrink: 0 }
+    }, children);
+  }
+  var circle = function () { return h('circle', { key: 'c', cx: 12, cy: 12, r: 10 }); };
+  var ICONS = {
+    ok: function () { return svg([circle(), h('path', { key: 'p', d: 'M7.5 12.5l3 3 6-7' })]); },
+    err: function () { return svg([circle(), h('path', { key: 'p', d: 'M12 7v6' }), h('path', { key: 'd', d: 'M12 16.5h.01' })]); },
+    warn: function () { return svg([circle(), h('path', { key: 'p', d: 'M12 7v6' }), h('path', { key: 'd', d: 'M12 16.5h.01' })]); },
+    info: function () { return svg([circle(), h('path', { key: 'p', d: 'M12 11v6' }), h('path', { key: 'd', d: 'M12 7.5h.01' })]); },
+    off: function () { return svg([circle(), h('path', { key: 'a', d: 'M10 9v6' }), h('path', { key: 'b', d: 'M14 9v6' })]); },
+    busy: function () {
+      return svg([h('path', { key: 'p', d: 'M12 3a9 9 0 0 1 9 9' },
+        h('animateTransform', { attributeName: 'transform', type: 'rotate', from: '0 12 12', to: '360 12 12', dur: '1s', repeatCount: 'indefinite' }))]);
+    }
+  };
+
+  function Banner(tone, icon, title, sub) {
+    var t = TONES[tone];
+    return h('div', {
+      style: {
+        display: 'flex', alignItems: 'center', gap: '12px', padding: '12px',
+        borderRadius: '8px', background: t.bg, border: '1px solid ' + t.bd, color: t.fg
+      }
+    }, [
+      ICONS[icon](),
+      h('div', { key: 'tx' }, [
+        h('div', { key: 't', style: { fontSize: '15px', fontWeight: 600, lineHeight: 1.3 } }, title),
+        h('div', { key: 's', style: { fontSize: '12px', lineHeight: 1.4 } }, sub)
+      ])
+    ]);
+  }
+
+  function KV(label, value, tone) {
+    return h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '13px', padding: '3px 0' } }, [
+      h('span', { key: 'l', style: { opacity: 0.75 } }, label),
+      h('span', { key: 'v', style: { fontWeight: 600, color: tone ? TONES[tone].fg : undefined } }, value)
+    ]);
+  }
+
+  function makeContent(api) {
+    var call = async function (name, args) {
+      try {
+        if (!api || typeof api.callPluginMethod !== 'function') {
+          return { error: 'API do Decky sem callPluginMethod (loader incompatível)' };
+        }
+        var r = await api.callPluginMethod(name, args || {});
+        if (r && r.success) return r.result;
+        return { error: name + ': ' + String(r && r.result) };
+      } catch (e) {
+        return { error: name + ': ' + String(e) };
+      }
+    };
+
+    return function Content() {
+      var st = React.useState(null);
+      var s = st[0], setS = st[1];
+      var ds = React.useState('');
+      var down = ds[0], setDown = ds[1];
+      var ps = React.useState(false);
+      var pending = ps[0], setPending = ps[1];
+      var ls = React.useState(false);
+      var showLog = ls[0], setShowLog = ls[1];
+      var lg = React.useState('');
+      var logText = lg[0], setLogText = lg[1];
+      var cs = React.useState(false);
+      var confirmUn = cs[0], setConfirmUn = cs[1];
+
+      React.useEffect(function () {
+        var alive = true;
+        var tick = async function () {
+          var r = await call('get_status');
+          if (!alive) return;
+          if (r && r.error) { setDown(r.error); }
+          else { setDown(''); setS(r); }
+        };
+        tick();
+        var t = setInterval(tick, 2000);
+        return function () { alive = false; clearInterval(t); };
+      }, []);
+
+      React.useEffect(function () {
+        if (!showLog) return undefined;
+        var alive = true;
+        var tick = async function () {
+          var r = await call('get_log');
+          if (alive && r && !r.error) setLogText(r.log || '');
+        };
+        tick();
+        var t = setInterval(tick, 2000);
+        return function () { alive = false; clearInterval(t); };
+      }, [showLog]);
+
+      var act = async function (name, args) {
+        setPending(true);
+        await call(name, args);
+        setPending(false);
+      };
+
+      var d = s || {};
+      var busy = !!d.busy || pending;
+
+      var banner;
+      if (down) banner = Banner('err', 'err', 'Plugin sem resposta', down);
+      else if (!s) banner = Banner('info', 'busy', 'Carregando…', 'Consultando o plugin.');
+      else if (d.busy_kind === 'install') banner = Banner('info', 'busy', 'Instalando…', 'Pode levar alguns minutos.');
+      else if (d.busy_kind === 'pair') banner = Banner('info', 'busy', 'Pareando…', 'Segure SYNC no controle até as luzes varrerem.');
+      else if (d.error) banner = Banner('err', 'err', 'Algo deu errado', d.error);
+      else if (!d.installed) banner = Banner('off', 'off', 'Falta instalar', 'Instale a ponte para usar o controle.');
+      else if (!d.paired) banner = Banner('warn', 'warn', 'Falta parear o controle', 'Segure SYNC no controle e toque em parear.');
+      else if (!d.running) banner = Banner('off', 'off', 'Ponte parada', 'Inicie a ponte para usar o controle.');
+      else banner = Banner('ok', 'ok', 'Tudo certo', 'Ponte ativa. Aperte um botão no controle.');
+
+      var row = function (children, key) { return h(D.PanelSectionRow, { key: key }, children); };
+      var btn = function (label, fn, key, disabled) {
+        return row(h(D.ButtonItem, { layout: 'below', onClick: fn, disabled: disabled === undefined ? busy : disabled }, label), key);
+      };
+
+      var items = [row(banner, 'banner')];
+
+      if (s && !down) {
+        if (d.error && !d.busy) {
+          var retry = function () {
+            if (d.error_kind === 'pair') act('pair');
+            else if (d.error_kind === 'run') act('start');
+            else act('install');
+          };
+          items.push(btn('Tentar de novo', retry, 'retry'));
+          items.push(btn(showLog ? 'Ocultar detalhes' : 'Ver detalhes', function () { setShowLog(!showLog); }, 'details', false));
+          if (showLog) {
+            items.push(row(h('div', {
+              style: { fontSize: '10px', whiteSpace: 'pre-wrap', fontFamily: 'monospace', maxHeight: '170px', overflow: 'hidden', opacity: 0.8 }
+            }, (logText || '(sem detalhes)').split('\n').slice(-14).join('\n')), 'log'));
+          }
+        }
+
+        if (!d.installed) {
+          if (!d.error) items.push(btn('Instalar ponte', function () { act('install'); }, 'install'));
+        } else {
+          items.push(row(h('div', null, [
+            h('div', { key: 'a' }, KV('Ponte', d.running ? 'Ativa' : 'Parada', d.running ? 'ok' : undefined)),
+            h('div', { key: 'b' }, KV('Controle', d.paired ? 'Pareado' : 'Não pareado', d.paired ? 'ok' : 'warn'))
+          ]), 'kv'));
+
+          if (!d.paired) {
+            items.push(btn('Parear controle', function () { act('pair'); }, 'pair'));
+          } else {
+            items.push(btn(d.running ? 'Parar ponte' : 'Iniciar ponte',
+              function () { act(d.running ? 'stop' : 'start'); }, 'toggle'));
+            items.push(btn('Parear outro controle', function () { act('pair'); }, 'pair'));
+          }
+
+          items.push(row(h(D.ToggleField, {
+            label: 'Iniciar com o Deck',
+            checked: !!d.autostart,
+            onChange: function (v) {
+              call('set_autostart', { value: v });
+              setS(Object.assign({}, s, { autostart: v }));
+            }
+          }), 'auto'));
+
+          items.push(btn('Atualizar', function () { act('install'); }, 'update'));
+          items.push(btn(confirmUn ? 'Toque de novo para desinstalar' : 'Desinstalar', function () {
+            if (!confirmUn) {
+              setConfirmUn(true);
+              setTimeout(function () { setConfirmUn(false); }, 4000);
+            } else {
+              setConfirmUn(false);
+              act('uninstall');
+            }
+          }, 'uninstall'));
+        }
+      }
+
+      return h(D.PanelSection, { title: 'Switch 2 Pro BT' }, items);
+    };
+  }
+
+  var index = D.definePlugin(function (serverApi) {
+    return {
+      title: h('div', { className: D.staticClasses.Title }, 'Switch 2 Pro BT'),
+      content: h(makeContent(serverApi)),
+      icon: h('svg', { width: '1em', height: '1em', viewBox: '0 0 24 24', fill: 'currentColor' },
+        h('path', { d: 'M7 6h10a5 5 0 0 1 5 5v2a4 4 0 0 1-7 2.6L13.6 14h-3.2L9 15.6A4 4 0 0 1 2 13v-2a5 5 0 0 1 5-5zM7 9v1H6v2h1v1h2v-1h1v-2H9V9H7zm9 1a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm2 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z' })),
+      onDismount: function () {}
+    };
+  });
+
+  return index;
+})(DFL, SP_REACT);

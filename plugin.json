@@ -1,0 +1,10 @@
+{
+  "name": "Switch 2 Pro BT",
+  "author": "community",
+  "flags": ["root"],
+  "publish": {
+    "tags": ["controller", "bluetooth"],
+    "description": "Pareia o Pro Controller do Switch 2 por Bluetooth LE usando a ponte trevlars/switch2-controllers-linux.",
+    "image": ""
+  }
+}
