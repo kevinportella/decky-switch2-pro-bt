@@ -9,7 +9,7 @@ try:
 except ImportError:  # loaders antigos
     import decky_plugin as decky
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 REPO_URL = "https://github.com/trevlars/switch2-controllers-linux.git"
 BASE = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "bridge")
 SRC = os.path.join(BASE, "src")
@@ -32,7 +32,37 @@ ST = {
     "paired": False,
     "paired_text": "",
     "autostart": False,
+    "back_buttons": True,
     "tasks": [],
+}
+
+# GL e GR (botoes traseiros do Pro Controller 2) viram BTN_GRIPL / BTN_GRIPR,
+# os mesmos codigos que o kernel usa para os botoes traseiros do proprio Deck.
+# O SDL (e o Steam Input) mapeia esses codigos sozinho como paddles, entao eles
+# aparecem como botoes traseiros bindaveis na configuracao do controle.
+BTN_GRIPL = 0x224
+BTN_GRIPR = 0x225
+
+# Mesmo layout padrao da ponte (ngc/gamepad.py PRO_BUTTON_MAP) + GL/GR.
+# A ponte aceita nomes de ecodes do evdev ou numeros.
+BACK_BUTTON_MAP = {
+    "A": "BTN_SOUTH",
+    "B": "BTN_EAST",
+    "X": "BTN_WEST",
+    "Y": "BTN_NORTH",
+    "L": "BTN_TL",
+    "R": "BTN_TR",
+    "ZL": "BTN_TL2",
+    "ZR": "BTN_TR2",
+    "PLUS": "BTN_START",
+    "MINUS": "BTN_SELECT",
+    "HOME": "BTN_MODE",
+    "CAPTURE": "BTN_Z",
+    "C": "BTN_C",
+    "L_STK": "BTN_THUMBL",
+    "R_STK": "BTN_THUMBR",
+    "GL": BTN_GRIPL,
+    "GR": BTN_GRIPR,
 }
 
 
@@ -137,6 +167,71 @@ async def watch(proc):
         fail("run", "A ponte parou de forma inesperada.")
 
 
+def save_cfg():
+    try:
+        os.makedirs(BASE, exist_ok=True)
+        with open(CFG, "w") as f:
+            json.dump({"autostart": ST["autostart"],
+                       "back_buttons": ST["back_buttons"]}, f)
+    except Exception as e:
+        log("erro salvando config: %s" % e)
+
+
+async def bridge_config_path():
+    """Pergunta a propria ponte onde fica o config dela (depende de HOME/XDG
+    do processo), para escrever no mesmo arquivo que ela le."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            VPY, "-c", "from ngc.config import CONFIG_PATH; print(CONFIG_PATH)",
+            cwd=SRC, env=clean_env(),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 15)
+        path = out.decode("utf-8", "replace").strip().splitlines()
+        return path[-1] if path and proc.returncode == 0 else None
+    except Exception as e:
+        log("aviso: nao achei o config da ponte: %r" % (e,))
+        return None
+
+
+async def apply_back_buttons():
+    """Grava (ou remove) o mapa de botoes com GL/GR no config da ponte.
+    Precisa rodar com a ponte parada: ela le o config ao iniciar."""
+    if not installed():
+        return
+    path = await bridge_config_path()
+    if not path:
+        return
+    try:
+        data = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                data = json.load(f)
+        current = data.get("button_map") or {}
+        if ST["back_buttons"]:
+            if current == BACK_BUTTON_MAP:
+                return
+            if current and current.get("GL") is None:
+                log("aviso: substituindo button_map personalizado da ponte")
+            data["button_map"] = BACK_BUTTON_MAP
+        else:
+            # So remove se o mapa for o nosso; nao mexe em mapa do usuario.
+            if current != BACK_BUTTON_MAP:
+                return
+            data["button_map"] = {}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+        try:
+            shutil.copy2(path, path + ".bak")  # mesmo backup que a ponte usa
+        except Exception:
+            pass
+        log("botoes traseiros GL/GR: %s" % ("ativados" if ST["back_buttons"] else "desativados"))
+    except Exception as e:
+        log("aviso: nao consegui gravar botoes traseiros: %r" % (e,))
+
+
 async def start_bridge():
     if not installed():
         return {"ok": False, "error": "ponte nao instalada"}
@@ -149,6 +244,7 @@ async def start_bridge():
         await m.wait()
     except Exception:
         pass
+    await apply_back_buttons()
     log("--- iniciando ponte ---")
     lf = open(LOG, "ab")
     ST["stopping"] = False
@@ -303,9 +399,12 @@ class Plugin:
             pass
         try:
             with open(CFG) as f:
-                ST["autostart"] = bool(json.load(f).get("autostart", False))
+                c = json.load(f)
+            ST["autostart"] = bool(c.get("autostart", False))
+            ST["back_buttons"] = bool(c.get("back_buttons", True))
         except Exception:
             ST["autostart"] = False
+            ST["back_buttons"] = True
         if installed():
             await refresh_paired()
             if ST["autostart"]:
@@ -325,6 +424,7 @@ class Plugin:
             "error": ST["error"],
             "error_kind": ST["error_kind"],
             "autostart": ST["autostart"],
+            "back_buttons": ST["back_buttons"],
         }
 
     async def get_log(self):
@@ -365,11 +465,21 @@ class Plugin:
 
     async def set_autostart(self, value=False):
         ST["autostart"] = bool(value)
-        try:
-            with open(CFG, "w") as f:
-                json.dump({"autostart": ST["autostart"]}, f)
-        except Exception as e:
-            log("erro salvando config: %s" % e)
+        save_cfg()
+        return {"ok": True}
+
+    async def set_back_buttons(self, value=True):
+        log("[ui] botoes traseiros: %s" % bool(value))
+        ST["back_buttons"] = bool(value)
+        save_cfg()
+        if ST["busy"]:
+            # instalacao/pareamento em andamento reinicia a ponte no fim
+            return {"ok": True}
+        if running():
+            await stop_bridge()
+            await start_bridge()
+        else:
+            await apply_back_buttons()
         return {"ok": True}
 
     async def uninstall(self):
