@@ -174,7 +174,18 @@
             }
           }), 'auto'));
 
-          items.push(btn('Atualizar', function () { act('install'); }, 'update'));
+          items.push(row(h(D.ToggleField, {
+            label: 'Botões traseiros GL/GR',
+            description: 'Aparecem no Steam como botões traseiros (paddles) do controle. Mapeie e crie macros na configuração de controle do jogo.',
+            checked: d.back_buttons !== false,
+            disabled: busy,
+            onChange: function (v) {
+              setS(Object.assign({}, s, { back_buttons: v }));
+              act('set_back_buttons', { value: v });
+            }
+          }), 'back'));
+
+          items.push(btn('Atualizar',function () { act('install'); }, 'update'));
           items.push(btn(confirmUn ? 'Toque de novo para desinstalar' : 'Desinstalar', function () {
             if (!confirmUn) {
               setConfirmUn(true);

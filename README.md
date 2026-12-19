@@ -35,6 +35,22 @@ Tudo fica em `~/homebrew/data/switch2-pro-bt/`. Nada é instalado no sistema do 
 
 O pareamento é feito pelo plugin. **Não** use o pareamento Bluetooth normal do SteamOS para esse controle.
 
+### Botões traseiros (GL / GR)
+
+O Pro Controller do Switch 2 tem dois botões atrás, **GL** e **GR**. Com a opção **Botões traseiros GL/GR** ligada no painel (vem ligada), eles chegam ao Steam como botões traseiros do controle, os mesmos códigos que o kernel usa para os botões traseiros do próprio Deck.
+
+Para mapear:
+
+1. Abra um jogo e vá em **Configurações de controle** do Pro Controller 2 (não do Deck).
+2. Os dois botões aparecem como **botões traseiros / paddles** (esquerdo e direito). Toque e escolha o que eles fazem.
+3. Para macros, use as opções do próprio Steam Input no botão: vários comandos no mesmo botão, atraso entre eles, toque/segurar/toque duplo (ativadores), alternar modo e acorde de botões.
+
+Observações:
+
+- O Steam trata o controle externo e os controles do Deck como controles separados. GL/GR funcionam como botões traseiros **do Pro Controller**, com layout próprio por jogo. Eles não viram L4/R4 do Deck.
+- Ao mudar a opção com a ponte ativa, o plugin reinicia a ponte sozinho. Reconecte o controle apertando um botão.
+- A opção grava um mapa de botões no config da ponte (`~/.config/nso-gc/config.json`), que vale para todos os controles dela. Se você também usa o controle de GameCube pela mesma ponte, deixe a opção desligada.
+
 ### Estados do painel
 
 | Cor | Significado |
@@ -76,6 +92,7 @@ No painel, toque em **Desinstalar** (é preciso tocar duas vezes) para apagar a 
 ## Limitações
 
 - Depende do projeto-base. O que o controle suporta (vibração, giroscópio, bateria) é o que ele suportar.
+- Os botões traseiros dependem de o Steam reconhecer GL/GR como paddles. Se não aparecerem, abra uma issue com o log.
 - Quando o SteamOS ganhar suporte nativo a Bluetooth para esse controle, este plugin deixa de ser necessário.
 - A interface usa o formato antigo de plugins do Decky (`decky-frontend-lib`). Uma versão futura do Decky pode exigir uma migração.
 
