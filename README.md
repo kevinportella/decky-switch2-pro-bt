@@ -45,6 +45,12 @@ Para mapear:
 2. Os dois botões aparecem como **botões traseiros / paddles** (esquerdo e direito). Toque e escolha o que eles fazem.
 3. Para macros, use as opções do próprio Steam Input no botão: vários comandos no mesmo botão, atraso entre eles, toque/segurar/toque duplo (ativadores), alternar modo e acorde de botões.
 
+Para conferir se os botões chegam ao Deck, toque em **Testar GL/GR** no painel e aperte os dois botões por 20 segundos. Cada botão acende quando é apertado, e o painel diz onde está o problema:
+
+- **GL e GR estão chegando ao Deck**: a ponte funciona. Se eles não aparecem no Steam, o problema está no Steam.
+- **O controle virtual não tem GL/GR**: ligue a opção e reinicie a ponte.
+- **Outros botões chegaram, mas GL/GR não**: o controle não está mandando esses dois pela ponte.
+
 Observações:
 
 - O Steam trata o controle externo e os controles do Deck como controles separados. GL/GR funcionam como botões traseiros **do Pro Controller**, com layout próprio por jogo. Eles não viram L4/R4 do Deck.

@@ -53,6 +53,36 @@
     ]);
   }
 
+  function Lamp(label, on, count, ok) {
+    var t = (on || count) ? TONES.ok : (ok ? TONES.info : TONES.off);
+    return h('div', {
+      style: {
+        flex: 1, textAlign: 'center', padding: '10px 4px', borderRadius: '8px',
+        background: on ? 'rgba(52,199,120,0.45)' : t.bg, border: '2px solid ' + t.bd,
+        color: on ? '#fff' : t.fg, transition: 'background 80ms'
+      }
+    }, [
+      h('div', { key: 'l', style: { fontSize: '20px', fontWeight: 700 } }, label),
+      h('div', { key: 'c', style: { fontSize: '11px', opacity: 0.85 } },
+        count ? (count + (count === 1 ? ' toque' : ' toques')) : 'sem sinal')
+    ]);
+  }
+
+  function testVerdict(t) {
+    if (!t || !t.phase) return null;
+    if (t.phase === 'start') return ['info', 'Procurando o controle…'];
+    if (t.phase === 'error') return ['err', 'O teste não rodou. Veja os detalhes no log.'];
+    if (t.phase === 'nodevice') return ['warn', 'Controle não encontrado. Inicie a ponte e aperte um botão no controle para ele conectar.'];
+    if (t.phase === 'lost') return ['warn', 'O controle desconectou durante o teste.'];
+    if (!t.has_gl || !t.has_gr) return ['err', 'O controle virtual não tem GL/GR. Ligue "Botões traseiros GL/GR", pare e inicie a ponte de novo.'];
+    var got = t.gl_count > 0 && t.gr_count > 0;
+    if (got) return ['ok', 'GL e GR estão chegando ao Deck. Se não aparecem no Steam, o problema está no Steam, não na ponte.'];
+    if (t.active) return ['info', 'Aperte GL e GR agora' + (t.seconds_left !== undefined ? ' (' + t.seconds_left + ' s)' : '') + '.'];
+    if (t.gl_count || t.gr_count) return ['warn', 'Só ' + (t.gl_count ? 'GL' : 'GR') + ' chegou. Teste de novo apertando os dois.'];
+    if (t.other_count) return ['err', 'Outros botões chegaram, mas GL/GR não. O controle não está mandando esses dois pela ponte.'];
+    return ['warn', 'Nenhum botão chegou. Confira se o controle está conectado e teste de novo.'];
+  }
+
   function makeContent(api) {
     var call = async function (name, args) {
       try {
@@ -80,6 +110,30 @@
       var logText = lg[0], setLogText = lg[1];
       var cs = React.useState(false);
       var confirmUn = cs[0], setConfirmUn = cs[1];
+      var ts = React.useState(null);
+      var test = ts[0], setTest = ts[1];
+
+      var testing = !!(test && test.active);
+      React.useEffect(function () {
+        if (!testing) return undefined;
+        var alive = true;
+        var tick = async function () {
+          var r = await call('get_button_test');
+          if (alive && r && !r.error) setTest(r);
+        };
+        var t = setInterval(tick, 150);
+        return function () { alive = false; clearInterval(t); };
+      }, [testing]);
+
+      React.useEffect(function () {
+        return function () { call('stop_button_test'); };
+      }, []);
+
+      var startTest = async function () {
+        setTest({ active: true, phase: 'start' });
+        var r = await call('start_button_test');
+        if (r && (r.error || r.ok === false)) setTest({ active: false, phase: 'error' });
+      };
 
       React.useEffect(function () {
         var alive = true;
@@ -184,6 +238,20 @@
               act('set_back_buttons', { value: v });
             }
           }), 'back'));
+
+          items.push(btn(testing ? 'Testando GL/GR…' : 'Testar GL/GR', startTest, 'test', busy || testing));
+          if (test && test.phase) {
+            var v = testVerdict(test);
+            var ready = test.has_gl && test.has_gr;
+            items.push(row(h('div', null, [
+              h('div', { key: 'lamps', style: { display: 'flex', gap: '8px' } }, [
+                h('div', { key: 'gl', style: { flex: 1, display: 'flex' } }, Lamp('GL', !!test.gl, test.gl_count || 0, ready)),
+                h('div', { key: 'gr', style: { flex: 1, display: 'flex' } }, Lamp('GR', !!test.gr, test.gr_count || 0, ready))
+              ]),
+              test.last ? h('div', { key: 'last', style: { fontSize: '12px', opacity: 0.8, marginTop: '6px' } }, 'Último botão: ' + test.last) : null,
+              v ? h('div', { key: 'v', style: { fontSize: '12px', marginTop: '6px', color: TONES[v[0]].fg } }, v[1]) : null
+            ]), 'testres'));
+          }
 
           items.push(btn('Atualizar',function () { act('install'); }, 'update'));
           items.push(btn(confirmUn ? 'Toque de novo para desinstalar' : 'Desinstalar', function () {

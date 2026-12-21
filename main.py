@@ -9,7 +9,7 @@ try:
 except ImportError:  # loaders antigos
     import decky_plugin as decky
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 REPO_URL = "https://github.com/trevlars/switch2-controllers-linux.git"
 BASE = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "bridge")
 SRC = os.path.join(BASE, "src")
@@ -33,8 +33,133 @@ ST = {
     "paired_text": "",
     "autostart": False,
     "back_buttons": True,
+    "test_proc": None,
+    "test": {},
     "tasks": [],
 }
+
+TEST_SECONDS = 20
+
+# Roda no Python da ponte (que tem evdev). Le o controle virtual criado pela
+# ponte e imprime uma linha JSON por evento, para o painel mostrar ao vivo.
+TEST_SCRIPT = r"""
+import json, select, sys, time
+import evdev
+from evdev import ecodes as e
+
+def out(**k):
+    print(json.dumps(k), flush=True)
+
+pads = []
+for p in evdev.list_devices():
+    try:
+        d = evdev.InputDevice(p)
+    except Exception:
+        continue
+    keys = d.capabilities().get(e.EV_KEY, [])
+    if d.info.vendor == 0x057E and e.BTN_SOUTH in keys:
+        pads.append((d, keys))
+if not pads:
+    out(t="nodevice")
+    sys.exit(0)
+for d, keys in pads:
+    out(t="device", name=d.name, path=d.path,
+        has_gl=0x224 in keys, has_gr=0x225 in keys)
+fds = {d.fd: d for d, _ in pads}
+end = time.time() + float(sys.argv[1])
+while time.time() < end:
+    r, _, _ = select.select(list(fds), [], [], 0.25)
+    for fd in r:
+        try:
+            evs = list(fds[fd].read())
+        except Exception:
+            out(t="lost")
+            sys.exit(0)
+        for ev in evs:
+            if ev.type == e.EV_KEY and ev.value in (0, 1):
+                out(t="key", code=ev.code, v=ev.value)
+out(t="done")
+"""
+
+KEY_NAMES = {
+    0x130: "A", 0x131: "B", 0x132: "C", 0x133: "Y", 0x134: "X", 0x135: "Captura",
+    0x136: "L", 0x137: "R", 0x138: "ZL", 0x139: "ZR", 0x13A: "−", 0x13B: "+",
+    0x13C: "Home", 0x13D: "L3", 0x13E: "R3", 0x224: "GL", 0x225: "GR",
+}
+
+
+def new_test():
+    return {
+        "active": True, "phase": "start", "device": "", "has_gl": False,
+        "has_gr": False, "gl": False, "gr": False, "gl_count": 0, "gr_count": 0,
+        "other_count": 0, "last": "", "ends_at": 0,
+    }
+
+
+async def run_test():
+    t = ST["test"]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            VPY, "-c", TEST_SCRIPT, str(TEST_SECONDS), cwd=BASE, env=clean_env(),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        ST["test_proc"] = proc
+        t["ends_at"] = asyncio.get_event_loop().time() + TEST_SECONDS
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            try:
+                m = json.loads(line)
+            except Exception:
+                continue
+            k = m.get("t")
+            if k == "nodevice":
+                t["phase"] = "nodevice"
+            elif k == "device":
+                t["phase"] = "listening"
+                t["device"] = m.get("name", "")
+                t["has_gl"] = t["has_gl"] or bool(m.get("has_gl"))
+                t["has_gr"] = t["has_gr"] or bool(m.get("has_gr"))
+            elif k == "key":
+                code, v = m.get("code"), m.get("v")
+                if code == 0x224:
+                    t["gl"] = bool(v)
+                    t["gl_count"] += 1 if v else 0
+                elif code == 0x225:
+                    t["gr"] = bool(v)
+                    t["gr_count"] += 1 if v else 0
+                elif v:
+                    t["other_count"] += 1
+                if v:
+                    t["last"] = KEY_NAMES.get(code, hex(code))
+            elif k == "lost":
+                t["phase"] = "lost"
+        await proc.wait()
+        if proc.returncode not in (0, None) and t["phase"] == "start":
+            err = (await proc.stderr.read()).decode("utf-8", "replace").strip()
+            log("teste de botoes falhou: " + err[-400:])
+            t["phase"] = "error"
+        elif t["phase"] == "listening":
+            t["phase"] = "done"
+    except BaseException as e:
+        log("teste de botoes: %r" % (e,))
+        t["phase"] = "error"
+    finally:
+        t["active"] = False
+        t["gl"] = t["gr"] = False
+        ST["test_proc"] = None
+        log("teste de botoes: fase=%s GL=%s/%d GR=%s/%d outros=%d" % (
+            t["phase"], t["has_gl"], t["gl_count"], t["has_gr"], t["gr_count"],
+            t["other_count"]))
+
+
+async def stop_test():
+    p = ST["test_proc"]
+    if p is not None and p.returncode is None:
+        try:
+            p.kill()
+        except Exception:
+            pass
 
 # GL e GR (botoes traseiros do Pro Controller 2) viram BTN_GRIPL / BTN_GRIPR,
 # os mesmos codigos que o kernel usa para os botoes traseiros do proprio Deck.
@@ -411,7 +536,29 @@ class Plugin:
                 await start_bridge()
 
     async def _unload(self):
+        await stop_test()
         await stop_bridge()
+
+    async def start_button_test(self):
+        log("[ui] teste de botoes traseiros")
+        if not installed():
+            return {"ok": False, "error": "instale a ponte primeiro"}
+        await stop_test()
+        ST["test"] = new_test()
+        spawn(run_test())
+        return {"ok": True}
+
+    async def stop_button_test(self):
+        await stop_test()
+        return {"ok": True}
+
+    async def get_button_test(self):
+        t = dict(ST["test"])
+        if t.get("active") and t.get("ends_at"):
+            left = t["ends_at"] - asyncio.get_event_loop().time()
+            t["seconds_left"] = max(0, int(left + 0.99))
+        t.pop("ends_at", None)
+        return t
 
     async def get_status(self):
         return {
