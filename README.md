@@ -30,10 +30,19 @@ Tudo fica em `~/homebrew/data/switch2-pro-bt/`. Nada é instalado no sistema do 
 
 1. Toque em **Instalar ponte** e espere. Pode levar alguns minutos.
 2. Toque em **Parear controle**, segure o botão **SYNC** do controle até as luzes varrerem e espere terminar (até 90 segundos).
-3. Quando o painel mostrar **Tudo certo** em verde, aperte um botão no controle para ele conectar.
+3. Quando o painel mostrar **Esperando o controle**, aperte um botão no controle. O painel muda para **Controle conectado**, em verde.
 4. Ative **Iniciar com o Deck** para a ponte ligar sozinha nas próximas vezes.
 
 O pareamento é feito pelo plugin. **Não** use o pareamento Bluetooth normal do SteamOS para esse controle.
+
+### Escolher o controle
+
+O painel lista os controles pareados na ponte e mostra qual está conectado, com a bateria quando o controle informa. Com mais de um pareado, toque no que você quer usar: a ponte passa a aceitar só ele. **Qualquer um** usa o primeiro que conectar.
+
+- Dois controles iguais têm o mesmo nome. O código entre parênteses é o fim do endereço Bluetooth de cada um. Para saber qual é qual, escolha um e aperte um botão nele.
+- Trocar de controle com a ponte ativa reinicia a ponte. Os outros continuam pareados.
+- Se você tinha escolhido um controle e parear outro, o novo passa a ser o escolhido.
+- A lista só mostra controles da ponte (Switch 2). Controles ligados por cabo ou pelo Bluetooth do SteamOS não aparecem.
 
 ### Botões traseiros (GL / GR)
 
@@ -61,8 +70,8 @@ Observações:
 
 | Cor | Significado |
 | --- | --- |
-| Verde | Ponte ativa e controle pareado |
-| Azul | Instalando ou pareando |
+| Verde | Controle conectado |
+| Azul | Instalando, pareando ou esperando o controle conectar |
 | Amarelo | Falta parear o controle |
 | Cinza | Falta instalar ou a ponte está parada |
 | Vermelho | Algo falhou. Use **Tentar de novo** ou **Ver detalhes** |
@@ -76,7 +85,7 @@ O `evdev` às vezes não tem pacote pronto para a sua versão do Python. O plugi
 Segure **SYNC** até as luzes do controle varrerem, só então toque em **Parear controle**. Se o controle estiver pareado em outro aparelho, desligue-o antes.
 
 **O controle não conecta depois de pareado.**
-Aperte um botão para acordá-lo e confira se o painel mostra **Ponte ativa**. A reconexão ao acordar depende do projeto-base e pode ser instável.
+Aperte um botão para acordá-lo e confira se a ponte está **Ativa** e se o controle escolhido na lista é esse. A reconexão ao acordar depende do projeto-base e pode ser instável.
 
 **O painel mostra "Plugin sem resposta".**
 O servidor do plugin não carregou. Reinicie o Decky e, se continuar, veja os logs abaixo.
