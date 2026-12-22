@@ -11,7 +11,7 @@ try:
 except ImportError:  # loaders antigos
     import decky_plugin as decky
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 REPO_URL = "https://github.com/trevlars/switch2-controllers-linux.git"
 BASE = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "bridge")
 SRC = os.path.join(BASE, "src")
@@ -44,6 +44,9 @@ ST = {
 
 TEST_SECONDS = 20
 STATE_STALE_S = 8  # a ponte atualiza o state.json a cada 1,5 s
+
+# Joy-Con 2 (R e L), Pro Controller 2 e GameCube do Switch 2
+SWITCH2_USB_PIDS = {"2066", "2067", "2069", "2073"}
 
 # Inicia a ponte so com o controle escolhido. Filtra apenas a leitura da lista:
 # os outros controles continuam salvos no config da ponte.
@@ -352,6 +355,61 @@ def read_json(path):
         return {}
 
 
+def old_bridges():
+    """Pontes deste plugin que ficaram rodando de uma execucao anterior do
+    Decky (queda, atualizacao). Uma delas segura o controle e o painel, que
+    acompanha a ponte nova, mostraria o controle como desconectado."""
+    mine = ST["proc"].pid if running() else None
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                argv = f.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        is_run = argv[1:4] == ["-m", "ngc", "run"] or (
+            argv[1:2] == ["-c"] and 'main(["run"])' in argv[2])
+        if argv[0] == VPY and is_run and int(pid) != mine:
+            out.append(int(pid))
+    return out
+
+
+async def stop_old_bridges():
+    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 1)):
+        pids = old_bridges()
+        if not pids:
+            return
+        log("encerrando ponte antiga: %s" % pids)
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        end = time.time() + wait
+        while old_bridges() and time.time() < end:
+            await asyncio.sleep(0.1)
+
+
+def on_cable():
+    """True se um controle do Switch 2 esta ligado por USB. Pelo cabo ele fala
+    direto com o Steam, sem passar pela ponte."""
+    base = "/sys/bus/usb/devices"
+    try:
+        for dev in os.listdir(base):
+            try:
+                with open(os.path.join(base, dev, "idVendor")) as f:
+                    if f.read().strip().lower() != "057e":
+                        continue
+                with open(os.path.join(base, dev, "idProduct")) as f:
+                    if f.read().strip().lower() in SWITCH2_USB_PIDS:
+                        return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
 def list_controllers():
     """Controles pareados na ponte, com o estado ao vivo (conectado, bateria)."""
     path = ST["bridge_cfg"]
@@ -430,6 +488,7 @@ async def start_bridge():
     except Exception:
         pass
     await apply_back_buttons()
+    await stop_old_bridges()
     await bridge_config_path()
     cmd = [VPY, "-m", "ngc", "run"]
     if ST["selected"]:
@@ -610,6 +669,7 @@ class Plugin:
             ST["autostart"] = False
             ST["back_buttons"] = True
         if installed():
+            await stop_old_bridges()
             await refresh_paired()
             if ST["autostart"]:
                 await start_bridge()
@@ -653,6 +713,7 @@ class Plugin:
             "back_buttons": ST["back_buttons"],
             "controllers": list_controllers(),
             "selected": ST["selected"],
+            "cable": on_cable(),
         }
 
     async def get_log(self):

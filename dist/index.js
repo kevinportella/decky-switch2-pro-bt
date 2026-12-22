@@ -210,6 +210,7 @@
       else if (!d.paired) banner = Banner('warn', 'warn', 'Falta parear o controle', 'Segure SYNC no controle e toque em parear.');
       else if (!d.running) banner = Banner('off', 'off', 'Ponte parada', 'Inicie a ponte para usar o controle.');
       else if (live.length) banner = Banner('ok', 'ok', 'Controle conectado', live.map(function (c) { return c.name + ' (' + padTag(c) + ')'; }).join(', '));
+      else if (d.cable) banner = Banner('info', 'info', 'Controle ligado por cabo', 'Pelo cabo ele não passa pela ponte. Tire o cabo para usar o Bluetooth.');
       else banner = Banner('info', 'info', 'Esperando o controle', 'Aperte um botão ' + (target ? 'no ' + target.name + ' (' + padTag(target) + ').' : 'em um dos controles.'));
 
       var row = function (children, key) { return h(D.PanelSectionRow, { key: key }, children); };
@@ -240,7 +241,7 @@
         } else {
           items.push(row(h('div', null, [
             h('div', { key: 'a' }, KV('Ponte', d.running ? 'Ativa' : 'Parada', d.running ? 'ok' : undefined)),
-            h('div', { key: 'b' }, KV('Controle', !d.paired ? 'Não pareado' : (live.length ? live.map(padState).join(', ') : 'Não conectado'),
+            h('div', { key: 'b' }, KV('Controle', !d.paired ? 'Não pareado' : (live.length ? live.map(padState).join(', ') : (d.cable ? 'Por cabo' : 'Não conectado')),
               !d.paired ? 'warn' : (live.length ? 'ok' : undefined)))
           ]), 'kv'));
 
@@ -255,6 +256,7 @@
             pads.forEach(function (c) {
               var sub = c.connected ? padState(c)
                 : (chosen && c.mac !== chosen) ? 'Pareado, fora da ponte'
+                : (d.cable && pads.length === 1) ? 'Por cabo, fora da ponte'
                 : (d.running && !live.length) ? 'Desconectado. Aperte um botão nele' : 'Pareado, desconectado';
               items.push(btn(PadRow(c.mac === chosen, c.name + ' (' + padTag(c) + ')', sub, c.connected),
                 function () { choose(c.mac); }, 'pad-' + c.mac));

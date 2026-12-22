@@ -87,6 +87,9 @@ Segure **SYNC** até as luzes do controle varrerem, só então toque em **Parear
 **O controle não conecta depois de pareado.**
 Aperte um botão para acordá-lo e confira se a ponte está **Ativa** e se o controle escolhido na lista é esse. A reconexão ao acordar depende do projeto-base e pode ser instável.
 
+**O controle funciona, mas o painel mostra "Esperando o controle".**
+Se o painel mostrar **Controle ligado por cabo**, ele está funcionando pelo USB, sem a ponte. Nas versões até a 0.6.0, uma ponte antiga também podia continuar rodando depois que o Decky reiniciava e segurar o controle. A partir da 0.6.1 o plugin encerra essas pontes ao carregar e ao iniciar a ponte.
+
 **O painel mostra "Plugin sem resposta".**
 O servidor do plugin não carregou. Reinicie o Decky e, se continuar, veja os logs abaixo.
 
