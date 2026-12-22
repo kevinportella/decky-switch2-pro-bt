@@ -53,6 +53,31 @@
     ]);
   }
 
+  // Dois controles iguais têm o mesmo nome; o fim do endereço diferencia.
+  function padTag(c) { return c.mac.slice(-5); }
+
+  function padState(c) {
+    return 'Conectado' + (typeof c.battery === 'number' ? ' · ' + c.battery + '%' : '');
+  }
+
+  // Conteúdo de um botão. Sem cor de texto fixa: o Steam inverte as cores no foco.
+  function PadRow(chosen, title, sub, dot) {
+    return h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', textAlign: 'left' } }, [
+      h('div', {
+        key: 'r',
+        style: {
+          width: '16px', height: '16px', borderRadius: '50%', border: '2px solid currentColor', flexShrink: 0,
+          boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: chosen ? 1 : 0.5
+        }
+      }, chosen ? h('div', { style: { width: '8px', height: '8px', borderRadius: '50%', background: 'currentColor' } }) : null),
+      h('div', { key: 't', style: { flex: 1, minWidth: 0 } }, [
+        h('div', { key: 'n', style: { fontSize: '14px', fontWeight: 600, lineHeight: 1.3 } }, title),
+        h('div', { key: 's', style: { fontSize: '11px', lineHeight: 1.3, opacity: 0.75 } }, sub)
+      ]),
+      dot ? h('div', { key: 'd', style: { width: '10px', height: '10px', borderRadius: '50%', background: '#34c778', flexShrink: 0 } }) : null
+    ]);
+  }
+
   function Lamp(label, on, count, ok) {
     var t = (on || count) ? TONES.ok : (ok ? TONES.info : TONES.off);
     return h('div', {
@@ -169,6 +194,12 @@
       var d = s || {};
       var busy = !!d.busy || pending;
 
+      var pads = d.controllers || [];
+      var live = pads.filter(function (c) { return c.connected; });
+      // Com um só controle pareado, ele é o escolhido.
+      var chosen = d.selected || (pads.length === 1 ? pads[0].mac : '');
+      var target = pads.filter(function (c) { return c.mac === chosen; })[0];
+
       var banner;
       if (down) banner = Banner('err', 'err', 'Plugin sem resposta', down);
       else if (!s) banner = Banner('info', 'busy', 'Carregando…', 'Consultando o plugin.');
@@ -178,7 +209,8 @@
       else if (!d.installed) banner = Banner('off', 'off', 'Falta instalar', 'Instale a ponte para usar o controle.');
       else if (!d.paired) banner = Banner('warn', 'warn', 'Falta parear o controle', 'Segure SYNC no controle e toque em parear.');
       else if (!d.running) banner = Banner('off', 'off', 'Ponte parada', 'Inicie a ponte para usar o controle.');
-      else banner = Banner('ok', 'ok', 'Tudo certo', 'Ponte ativa. Aperte um botão no controle.');
+      else if (live.length) banner = Banner('ok', 'ok', 'Controle conectado', live.map(function (c) { return c.name + ' (' + padTag(c) + ')'; }).join(', '));
+      else banner = Banner('info', 'info', 'Esperando o controle', 'Aperte um botão ' + (target ? 'no ' + target.name + ' (' + padTag(target) + ').' : 'em um dos controles.'));
 
       var row = function (children, key) { return h(D.PanelSectionRow, { key: key }, children); };
       var btn = function (label, fn, key, disabled) {
@@ -208,8 +240,30 @@
         } else {
           items.push(row(h('div', null, [
             h('div', { key: 'a' }, KV('Ponte', d.running ? 'Ativa' : 'Parada', d.running ? 'ok' : undefined)),
-            h('div', { key: 'b' }, KV('Controle', d.paired ? 'Pareado' : 'Não pareado', d.paired ? 'ok' : 'warn'))
+            h('div', { key: 'b' }, KV('Controle', !d.paired ? 'Não pareado' : (live.length ? live.map(padState).join(', ') : 'Não conectado'),
+              !d.paired ? 'warn' : (live.length ? 'ok' : undefined)))
           ]), 'kv'));
+
+          if (pads.length) {
+            var choose = function (mac) {
+              if (mac === chosen) return;
+              setS(Object.assign({}, s, { selected: mac }));
+              act('set_controller', { mac: mac });
+            };
+            items.push(row(h('div', { style: { fontSize: '13px', fontWeight: 600, paddingTop: '4px' } },
+              pads.length > 1 ? 'Qual controle usar na ponte' : 'Controle da ponte'), 'padsTitle'));
+            pads.forEach(function (c) {
+              var sub = c.connected ? padState(c)
+                : (chosen && c.mac !== chosen) ? 'Pareado, fora da ponte'
+                : (d.running && !live.length) ? 'Desconectado. Aperte um botão nele' : 'Pareado, desconectado';
+              items.push(btn(PadRow(c.mac === chosen, c.name + ' (' + padTag(c) + ')', sub, c.connected),
+                function () { choose(c.mac); }, 'pad-' + c.mac));
+            });
+            if (pads.length > 1) {
+              items.push(btn(PadRow(!chosen, 'Qualquer um', 'Usa o primeiro que conectar', false),
+                function () { choose(''); }, 'pad-any'));
+            }
+          }
 
           if (!d.paired) {
             items.push(btn('Parear controle', function () { act('pair'); }, 'pair'));

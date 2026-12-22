@@ -3,13 +3,15 @@ import os
 import shutil
 import signal
 import json
+import re
+import time
 
 try:
     import decky
 except ImportError:  # loaders antigos
     import decky_plugin as decky
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 REPO_URL = "https://github.com/trevlars/switch2-controllers-linux.git"
 BASE = os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, "bridge")
 SRC = os.path.join(BASE, "src")
@@ -33,12 +35,29 @@ ST = {
     "paired_text": "",
     "autostart": False,
     "back_buttons": True,
+    "selected": "",      # MAC do controle escolhido; vazio = qualquer um
+    "bridge_cfg": None,  # caminho do config.json da ponte
     "test_proc": None,
     "test": {},
     "tasks": [],
 }
 
 TEST_SECONDS = 20
+STATE_STALE_S = 8  # a ponte atualiza o state.json a cada 1,5 s
+
+# Inicia a ponte so com o controle escolhido. Filtra apenas a leitura da lista:
+# os outros controles continuam salvos no config da ponte.
+RUN_ONE_SCRIPT = r"""
+import sys
+from ngc.config import Config
+
+only = sys.argv[1].upper()
+all_entries = Config.entries
+Config.entries = lambda self: [e for e in all_entries(self) if e.mac.upper() == only]
+
+from ngc.__main__ import main
+sys.exit(main(["run"]))
+"""
 
 # Roda no Python da ponte (que tem evdev). Le o controle virtual criado pela
 # ponte e imprime uma linha JSON por evento, para o painel mostrar ao vivo.
@@ -271,6 +290,7 @@ async def refresh_paired():
         ST["paired"] = False
         ST["paired_text"] = ""
         return
+    await bridge_config_path()
     try:
         proc = await asyncio.create_subprocess_exec(
             VPY, "-m", "ngc", "list", cwd=SRC, env=clean_env(),
@@ -297,14 +317,17 @@ def save_cfg():
         os.makedirs(BASE, exist_ok=True)
         with open(CFG, "w") as f:
             json.dump({"autostart": ST["autostart"],
-                       "back_buttons": ST["back_buttons"]}, f)
+                       "back_buttons": ST["back_buttons"],
+                       "selected": ST["selected"]}, f)
     except Exception as e:
         log("erro salvando config: %s" % e)
 
 
 async def bridge_config_path():
     """Pergunta a propria ponte onde fica o config dela (depende de HOME/XDG
-    do processo), para escrever no mesmo arquivo que ela le."""
+    do processo), para usar o mesmo arquivo que ela le."""
+    if ST["bridge_cfg"]:
+        return ST["bridge_cfg"]
     try:
         proc = await asyncio.create_subprocess_exec(
             VPY, "-c", "from ngc.config import CONFIG_PATH; print(CONFIG_PATH)",
@@ -312,10 +335,47 @@ async def bridge_config_path():
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), 15)
         path = out.decode("utf-8", "replace").strip().splitlines()
-        return path[-1] if path and proc.returncode == 0 else None
+        if path and proc.returncode == 0:
+            ST["bridge_cfg"] = path[-1]
+        return ST["bridge_cfg"]
     except Exception as e:
         log("aviso: nao achei o config da ponte: %r" % (e,))
         return None
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def list_controllers():
+    """Controles pareados na ponte, com o estado ao vivo (conectado, bateria)."""
+    path = ST["bridge_cfg"]
+    if not path or not installed():
+        return []
+    live = {}
+    if running():
+        state = read_json(os.path.join(os.path.dirname(path), "state.json"))
+        if time.time() - float(state.get("updated_at") or 0) <= STATE_STALE_S:
+            live = {str(c.get("mac", "")).upper(): c
+                    for c in state.get("controllers") or []}
+    out = []
+    for c in read_json(path).get("controllers") or []:
+        mac = str(c.get("mac", "")).upper()
+        if not mac:
+            continue
+        now = live.get(mac, {})
+        out.append({
+            "mac": mac,
+            "name": c.get("name") or now.get("name") or "Controle do Switch 2",
+            "connected": bool(now.get("connected")),
+            "battery": now.get("battery_pct") if now.get("connected") else None,
+        })
+    return out
 
 
 async def apply_back_buttons():
@@ -370,11 +430,20 @@ async def start_bridge():
     except Exception:
         pass
     await apply_back_buttons()
-    log("--- iniciando ponte ---")
+    await bridge_config_path()
+    cmd = [VPY, "-m", "ngc", "run"]
+    if ST["selected"]:
+        if any(c["mac"] == ST["selected"] for c in list_controllers()):
+            cmd = [VPY, "-c", RUN_ONE_SCRIPT, ST["selected"]]
+        else:
+            log("aviso: o controle escolhido nao esta mais pareado; usando qualquer um")
+            ST["selected"] = ""
+            save_cfg()
+    log("--- iniciando ponte (controle: %s) ---" % (ST["selected"] or "qualquer um"))
     lf = open(LOG, "ab")
     ST["stopping"] = False
     proc = await asyncio.create_subprocess_exec(
-        VPY, "-m", "ngc", "run", cwd=SRC, env=clean_env(),
+        *cmd, cwd=SRC, env=clean_env(),
         stdout=lf, stderr=asyncio.subprocess.STDOUT,
         start_new_session=True)
     ST["proc"] = proc
@@ -482,6 +551,7 @@ async def do_install():
 async def do_pair(was_running):
     try:
         log("--- pareamento ---")
+        start = os.path.getsize(LOG)
         with open(LOG, "ab") as lf:
             proc = await asyncio.create_subprocess_exec(
                 VPY, "-m", "ngc", "pair", cwd=SRC, env=clean_env(),
@@ -501,7 +571,15 @@ async def do_pair(was_running):
                 log("(pareamento: tempo esgotado)")
         log("--- fim do pareamento ---")
         await refresh_paired()
-        if not ST["paired"]:
+        with open(LOG, "rb") as f:
+            f.seek(start)
+            found = re.search(r"^Discovered .+ at ([0-9A-F:]{17}) \(player",
+                              f.read().decode("utf-8", "replace"), re.M | re.I)
+        if found and ST["selected"]:
+            # quem acabou de parear quer usar esse controle, nao o anterior
+            ST["selected"] = found.group(1).upper()
+            save_cfg()
+        if not found or not ST["paired"]:
             fail("pair", "Não deu para parear. Segure SYNC e tente de novo.")
     except BaseException as e:
         fail("pair", "Erro inesperado no pareamento.")
@@ -527,6 +605,7 @@ class Plugin:
                 c = json.load(f)
             ST["autostart"] = bool(c.get("autostart", False))
             ST["back_buttons"] = bool(c.get("back_buttons", True))
+            ST["selected"] = str(c.get("selected") or "").upper()
         except Exception:
             ST["autostart"] = False
             ST["back_buttons"] = True
@@ -572,6 +651,8 @@ class Plugin:
             "error_kind": ST["error_kind"],
             "autostart": ST["autostart"],
             "back_buttons": ST["back_buttons"],
+            "controllers": list_controllers(),
+            "selected": ST["selected"],
         }
 
     async def get_log(self):
@@ -629,9 +710,26 @@ class Plugin:
             await apply_back_buttons()
         return {"ok": True}
 
+    async def set_controller(self, mac=""):
+        mac = str(mac or "").upper()
+        log("[ui] controle da ponte: %s" % (mac or "qualquer um"))
+        if ST["busy"]:
+            return {"ok": False, "error": "ocupado"}
+        if mac and not any(c["mac"] == mac for c in list_controllers()):
+            return {"ok": False, "error": "controle nao pareado"}
+        if mac == ST["selected"]:
+            return {"ok": True}
+        ST["selected"] = mac
+        save_cfg()
+        if running():
+            await stop_bridge()
+            return await start_bridge()
+        return {"ok": True}
+
     async def uninstall(self):
         await stop_bridge()
         shutil.rmtree(BASE, ignore_errors=True)
+        ST["selected"] = ""
         ST["paired"] = False
         ST["paired_text"] = ""
         clear_error()
